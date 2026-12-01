@@ -38,21 +38,11 @@ class AccountStatement::AccountMatcher
       return nil if institution_hint.blank? && account_name_hint.blank? && account_last4_hint.blank?
 
       excluded = Array.wrap(exclude_account_ids).compact
+      hints = { institution_hint:, account_name_hint:, account_last4_hint:, currency: }
 
-      candidates = family.accounts.visible.to_a.filter_map do |account|
-        next if excluded.include?(account.id)
-
-        confidence = confidence_for(
-          account,
-          institution_hint: institution_hint,
-          account_name_hint: account_name_hint,
-          account_last4_hint: account_last4_hint,
-          currency: currency
-        )
-        next if confidence < MINIMUM_CONFIDENCE
-
-        Match.new(account: account, confidence: confidence.round(4))
-      end
+      # Closed accounts are only considered when no open account is a plausible match.
+      candidates = candidates_in(family.accounts.visible, excluded:, **hints)
+      candidates = candidates_in(family.accounts.where(status: "disabled"), excluded:, **hints) if candidates.empty?
 
       ranked = candidates.sort_by { |match| -match.confidence }
       best = ranked.first
@@ -70,6 +60,17 @@ class AccountStatement::AccountMatcher
     end
 
     private
+
+      def candidates_in(accounts, excluded:, **hints)
+        accounts.to_a.filter_map do |account|
+          next if excluded.include?(account.id)
+
+          confidence = confidence_for(account, **hints)
+          next if confidence < MINIMUM_CONFIDENCE
+
+          Match.new(account: account, confidence: confidence.round(4))
+        end
+      end
 
       def confidence_for(account, institution_hint:, account_name_hint:, account_last4_hint:, currency:)
         score = 0.to_d

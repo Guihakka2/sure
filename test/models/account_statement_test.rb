@@ -1058,6 +1058,55 @@ class AccountStatementTest < ActiveSupport::TestCase
     assert_nil AccountStatement::AccountMatcher.new(statement).best_match
   end
 
+  test "matches a closed account only when no open account matches" do
+    closed = Account.create!(
+      family: @family,
+      owner: users(:family_admin),
+      name: "Old Checking",
+      institution_name: "Closedville Bank",
+      balance: 0,
+      currency: "USD",
+      accountable: Depository.new
+    )
+    closed.disable!
+
+    statement = AccountStatement.new(family: @family, institution_name_hint: "Closedville", currency: "USD")
+    assert_equal closed, AccountStatement::AccountMatcher.new(statement).best_match.account
+
+    open = Account.create!(
+      family: @family,
+      owner: users(:family_admin),
+      name: "New Checking",
+      institution_name: "Closedville Bank",
+      balance: 0,
+      currency: "USD",
+      accountable: Depository.new
+    )
+    assert_equal open, AccountStatement::AccountMatcher.new(statement).best_match.account
+  end
+
+  test "coverage for a closed account ends at its last activity" do
+    account = Account.create!(
+      family: @family,
+      owner: users(:family_admin),
+      name: "Closed Checking",
+      balance: 0,
+      currency: "USD",
+      accountable: Depository.new
+    )
+    account.entries.create!(name: "Last transaction", date: Date.new(2024, 3, 10), amount: 10, currency: "USD", entryable: Transaction.new)
+    account.disable!
+
+    travel_to Date.new(2026, 5, 6) do
+      coverage = AccountStatement::Coverage.for_year(account, 2024)
+      statuses = coverage.months.index_by(&:date).transform_values(&:status)
+
+      assert_equal [ 2024 ], coverage.available_years
+      assert_equal "missing", statuses[Date.new(2024, 3, 1)]
+      assert_equal "not_expected", statuses[Date.new(2024, 4, 1)]
+    end
+  end
+
   test "coverage year selection spans historical account data through last completed month" do
     account = Account.create!(
       family: @family,

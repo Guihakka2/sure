@@ -35,7 +35,7 @@ class AccountStatement::Coverage
 
   class << self
     def for_year(account, year)
-      expected_end_month = default_expected_end_month
+      expected_end_month = default_expected_end_month(account)
       expected_start_month = default_expected_start_month(account, fallback_end_month: expected_end_month)
       available_years = years_between(expected_start_month, expected_end_month)
       selected_year = resolve_year_value(year, available_years)
@@ -52,7 +52,7 @@ class AccountStatement::Coverage
     end
 
     def years_for(account)
-      expected_end_month = default_expected_end_month
+      expected_end_month = default_expected_end_month(account)
       expected_start_month = default_expected_start_month(account, fallback_end_month: expected_end_month)
 
       years_between(expected_start_month, expected_end_month)
@@ -62,8 +62,18 @@ class AccountStatement::Coverage
       resolve_year_value(year, years_for(account))
     end
 
-    def default_expected_end_month
-      Date.current.prev_month.beginning_of_month
+    def default_expected_end_month(account = nil)
+      end_month = Date.current.prev_month.beginning_of_month
+      return end_month unless account&.disabled?
+
+      # A closed account stops producing statements, so its expected months end at its last activity.
+      last_activity = [
+        account.entries.maximum(:date),
+        account.account_statements.maximum(:period_end_on)
+      ].compact.max
+      return end_month if last_activity.nil?
+
+      [ last_activity.to_date.beginning_of_month, end_month ].min
     end
 
     def default_expected_start_month(account, fallback_end_month: default_expected_end_month)
@@ -95,7 +105,7 @@ class AccountStatement::Coverage
     raise ArgumentError, "account is required" if account.nil?
 
     @account = account
-    @expected_end_month = (expected_end_month || end_month || self.class.default_expected_end_month).to_date.beginning_of_month
+    @expected_end_month = (expected_end_month || end_month || self.class.default_expected_end_month(account)).to_date.beginning_of_month
     resolved_expected_start_month = (expected_start_month || start_month || self.class.default_expected_start_month(account, fallback_end_month: @expected_end_month)).to_date.beginning_of_month
     @expected_start_month = resolved_expected_start_month > @expected_end_month ? @expected_end_month : resolved_expected_start_month
     @start_month = (start_month || @expected_start_month).to_date.beginning_of_month
